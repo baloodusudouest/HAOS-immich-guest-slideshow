@@ -26,8 +26,10 @@ import asyncio
 import logging
 import random
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from datetime import date
+from typing import TYPE_CHECKING, Protocol
 
 from homeassistant.core import HomeAssistant
 
@@ -41,6 +43,9 @@ from .api import (
 )
 from .cache import CachedPhoto, PhotoCache
 from .const import DEFAULT_MIN_PHOTOS, MAX_ASSETS_PER_SEARCH
+if TYPE_CHECKING:
+    from .stay import StayStatus
+
 from .person_links import (
     KIND_FEW_PHOTOS,
     KIND_MISSING_HELPER,
@@ -71,6 +76,21 @@ class ProblemSink(Protocol):
 def extract_guest_name(value: str) -> str:
     """« Léo Martin (2026-07-17 → 2026-07-18) » -> « Léo Martin »."""
     return _RESERVATION_SUFFIX.sub("", value).strip()
+
+
+# Date d'arrivée écrite par la carte de réservation (« → » ou « -> »).
+_ARRIVAL = re.compile(r"\((\d{4}-\d{2}-\d{2})\s*(?:→|->)\s*\d{4}-\d{2}-\d{2}\)\s*$")
+
+
+def guest_arrival(value: str) -> date | None:
+    """« Léo Martin (2026-07-17 → 2026-07-18) » -> 17/07/2026 ; sans dates -> ``None``."""
+    match = _ARRIVAL.search(value or "")
+    if not match:
+        return None
+    try:
+        return date.fromisoformat(match.group(1))
+    except ValueError:
+        return None
 
 
 def first_name(name: str) -> str:
@@ -197,6 +217,8 @@ class SlideshowEngine:
         self.room_id = room_id
         self.room_name = room_name
         self.helpers = list(helpers)
+        # 2.5.3 : séjour affiché (voir set_stay_source) ; None = pas de tri.
+        self._stay_source: Callable[[], StayStatus | None] | None = None
         # NFC dès l'init : des noms saisis sur iOS/macOS arrivent en NFD.
         self._permanents = [normalize_name(p) for p in permanents if p]
         self._cache = PhotoCache(max_size=cache_size)
@@ -226,20 +248,48 @@ class SlideshowEngine:
     # ------------------------------------------------------------------ #
     # Invités
     # ------------------------------------------------------------------ #
-    def _read(self, entity_id: str) -> str | None:
+    def set_stay_source(self, source: Callable[[], StayStatus | None]) -> None:
+        """Séjour affiché par la chambre (2.5.3) : ne garder que ses invités.
+
+        ``source`` rend le dernier statut connu (en cours, ou prochain
+        séjour), ``None`` tant qu'il n'est pas connu.
+        """
+        self._stay_source = source
+
+    def _arrivals(self) -> frozenset[date] | None:
+        """Jours d'arrivée du séjour affiché ; ``None`` : pas de tri."""
+        status = self._stay_source() if self._stay_source else None
+        if status is None or not status.restricted or not status.arrivals:
+            return None
+        return status.arrivals
+
+    def _read(self, entity_id: str, arrivals: frozenset[date] | None = None) -> str | None:
         state = self._hass.states.get(entity_id)
         if state is None:
             return None
         value = normalize_name(extract_guest_name(state.state))
-        return None if value.casefold() in _EMPTY_STATES else value
+        if value.casefold() in _EMPTY_STATES:
+            return None
+        # 2.5.3 : un invité inscrit pour un autre séjour de la chambre (sa
+        # date d'arrivée n'est pas celle du séjour affiché) n'est pas montré.
+        # Sans dates dans le helper : gardé, comme avant.
+        if arrivals is not None:
+            arrival = guest_arrival(state.state)
+            if arrival is not None and arrival not in arrivals:
+                return None
+        return value
 
     def get_guests(self) -> list[str]:
-        """Invités renseignés, dans l'ordre des helpers, sans doublon."""
-        return list(dict.fromkeys(g for g in map(self._read, self.helpers) if g))
+        """Invités du séjour affiché, dans l'ordre des helpers, sans doublon."""
+        arrivals = self._arrivals()
+        return list(
+            dict.fromkeys(g for h in self.helpers if (g := self._read(h, arrivals)))
+        )
 
     def get_guests_by_bed(self) -> list[str | None]:
-        """Invité de chaque helper (``None`` si vide), indice conservé."""
-        return [self._read(h) for h in self.helpers]
+        """Invité de chaque helper (``None`` si vide ou d'un autre séjour)."""
+        arrivals = self._arrivals()
+        return [self._read(h, arrivals) for h in self.helpers]
 
     # ------------------------------------------------------------------ #
     # Personnes Immich

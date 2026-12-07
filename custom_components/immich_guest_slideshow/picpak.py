@@ -395,8 +395,9 @@ class PicPakManager:
         lock = self._room_locks.setdefault(room_id, asyncio.Lock())
         async with lock:
             engine = room.engine
-            guests = engine.get_guests()
+            # 2.5.3 : le séjour d'abord, il décide quels invités sont montrés.
             size, window = await self._async_frame_size(room)
+            guests = engine.get_guests()
             signature = f"{'|'.join(guests)}#{len(slots)}#{size}#{window}"
             if not force and all(self.frames[k].signature == signature for k in keys):
                 return

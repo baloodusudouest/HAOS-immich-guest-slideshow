@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.3 — 7 décembre 2026 (deux séjours dans la même chambre)
+- **Panne** : un invité du lundi au mardi (case 1) et un autre du jeudi au vendredi (case 2) étaient montrés ensemble pendant le premier séjour : noms et photos des cadres, cadre de porte, diaporama de la carte de réservation, attribut `invites` (lu par Sillage et Gazette). Les dates, elles, étaient justes. Cause : tous les helpers renseignés étaient pris, sans regarder leurs dates.
+- La chambre ne montre plus que les invités du **séjour affiché** (en cours, sinon le prochain) : un helper dont la date d'arrivée (« Nom (AAAA-MM-JJ → AAAA-MM-JJ) ») n'est pas celle d'un évènement de ce séjour est laissé de côté. Deux séjours qui se chevauchent sont réunis seulement les jours où les deux invités sont là. Helper sans dates, chambre sans calendrier ou séjour pas encore connu : rien ne change.
+- Nouvel attribut de séjour `arrivals` ; la sélection des photos est refaite dès que la liste des invités du séjour change (fin d'un séjour, prochain séjour annoncé), sans attendre le rebuild périodique. Au démarrage, une seule sélection, faite après lecture du calendrier.
+- 8 tests ajoutés (158).
+
 ## 2.5.2 — 18 novembre 2026 (constats moyens de l'audit)
 - **M50** : quand Immich refuse la clé API au démarrage, Home Assistant propose maintenant de la ressaisir (réauthentification : « Clé API Immich refusée ») ; la nouvelle clé est vérifiée par un vrai appel au même serveur, enregistrée, puis l'intégration est rechargée. Avant, l'intégration restait en « nouvel essai » sans fin.
 - **M50** : les diagnostics ne contiennent plus aucun nom : ni invités (remplacés par des nombres), ni propriétaires, ni titres des séjours, ni état nommé des cadres (`guest`, `guest_name`, `signature`). La clé API et le jeton de Carnet restaient déjà masqués. La CI (tests à chaque envoi) existe depuis la 2.5.1.

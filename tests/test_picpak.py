@@ -355,3 +355,42 @@ async def test_next_and_previous_services_by_entity(hass: HomeAssistant) -> None
 
     with pytest.raises(ServiceValidationError, match="chambres : chambre_test"):
         await hass.services.async_call(DOMAIN, "next", {"room": "chambre_d_ami"}, blocking=True)
+
+
+async def test_two_stays_in_one_room_stay_apart(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """2.5.3 — panne du 07/12/2026 : Alexia lun. → mar. (case 1), Bruno
+    jeu. → ven. (case 2). Lundi, seule Alexia ; mercredi, Bruno annoncé."""
+    tz = dt_util.get_default_time_zone()
+    freezer.move_to(datetime(2026, 12, 7, 12, 0, tzinfo=tz))
+    FakeImmich.reset({ALEXIA_OWNERS: 4, BRUNO_OWNERS: 4})
+    _calendar(
+        hass,
+        [
+            {"start": "2026-12-07", "end": "2026-12-09", "summary": "Alexia"},
+            {"start": "2026-12-10", "end": "2026-12-12", "summary": "Bruno"},
+        ],
+    )
+    entry = await setup_entry(
+        hass,
+        {
+            HELPER_1: "Alexia (2026-12-07 → 2026-12-08)",
+            HELPER_2: "Bruno (2026-12-10 → 2026-12-11)",
+        },
+        _entry(calendar=CALENDAR),
+    )
+    room = entry.runtime_data.rooms["chambre_test"]
+    manager = entry.runtime_data.picpak
+    await manager.async_ensure_room("chambre_test")
+    f1, f2 = manager.frames["chambre_test/1"], manager.frames["chambre_test/2"]
+    assert f1.guest == f2.guest == "Alexia"  # invitée seule : ses deux cadres
+    assert all(PEOPLE["Bruno"] not in a for a in f1.assets + f2.assets)
+    assert room.engine.get_guests() == ["Alexia"]
+
+    # Mercredi midi : séjour d'Alexia fini, celui de Bruno programmé.
+    freezer.move_to(datetime(2026, 12, 9, 12, 0, tzinfo=tz))
+    room.stay.invalidate()
+    await room.coordinator.async_refresh()
+    assert room.engine.get_guests() == ["Bruno"]
+    assert room.coordinator.data.stay.label == "jeu. 10 → ven. 11 déc."

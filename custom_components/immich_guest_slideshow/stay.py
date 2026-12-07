@@ -157,7 +157,9 @@ class StayStatus:
 
     ``days`` / ``window`` / ``names`` décrivent le séjour en cours, ou à défaut
     le prochain séjour programmé. ``names`` : titres des événements (un
-    événement par invité, ou un titre commun).
+    événement par invité, ou un titre commun). ``arrivals`` (2.5.3) : jours
+    d'arrivée des événements de ce séjour ; un helper dont la date d'arrivée
+    n'y figure pas appartient à un autre séjour de la chambre.
     """
 
     active: bool
@@ -165,6 +167,7 @@ class StayStatus:
     days: tuple[date, date] | None = None
     window: tuple[datetime, datetime] | None = None
     names: tuple[str, ...] = ()
+    arrivals: frozenset[date] = frozenset()
 
     @property
     def state(self) -> str:
@@ -224,6 +227,7 @@ def stay_status(
             days=(min(g[0] for g in group), max(g[1] for g in group)),
             window=(min(g[2] for g in group), max(g[3] for g in group)),
             names=tuple(dict.fromkeys(g[4] for g in group if g[4])),
+            arrivals=frozenset(g[0] for g in group),
         )
 
     if current:
@@ -283,6 +287,7 @@ class StayTracker:
         self._closed_at = closed_at
         self._closed_without_calendar = closed_without_calendar
         self._cached: tuple[StayStatus, datetime] | None = None
+        self._known: StayStatus | None = None
 
     def invalidate(self) -> None:
         """Oublie le statut en cache (réservation ou invités modifiés)."""
@@ -292,6 +297,15 @@ class StayTracker:
     def cached(self) -> StayStatus | None:
         """Dernier statut connu, sans lire le calendrier."""
         return self._cached[0] if self._cached else None
+
+    @property
+    def known(self) -> StayStatus | None:
+        """Dernier statut calculé, même après :meth:`invalidate` (2.5.3).
+
+        Sert à trier les invités des helpers par séjour sans relire le
+        calendrier ; remplacé dès le prochain :meth:`async_status`.
+        """
+        return self._known
 
     async def _async_events(
         self, start: datetime, end: datetime
@@ -354,4 +368,5 @@ class StayTracker:
                 return self._cached[0] if self._cached else StayStatus(active=False)
             status = stay_status(events, now, self._arrival_hour, self._closed_at())
         self._cached = (status, now)
+        self._known = status
         return status

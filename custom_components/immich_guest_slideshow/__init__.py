@@ -374,6 +374,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ImmichConfigEntry) -> bo
             closed_at=lambda: picpak.closed_at,
             closed_without_calendar=partial(picpak.is_closed_without_calendar, room_id),
         )
+        # 2.5.3 : la chambre ne montre que les invités du séjour affiché.
+        engine.set_stay_source(lambda tracker=stay: tracker.known)
         room = RoomRuntime(config=config, engine=engine, stay=stay)
         room.coordinator = RoomCoordinator(hass, engine, stay, interval, rebuild_hours)
         runtime.rooms[room_id] = room
@@ -384,7 +386,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ImmichConfigEntry) -> bo
 
     picpak.async_attach_rooms(runtime.rooms)
     for room in runtime.rooms.values():
-        await room.engine.async_rebuild()
+        # 2.5.3 : la première mise à jour lit le séjour puis fait la sélection
+        # avec les seuls invités de ce séjour (plus de sélection à l'aveugle).
         await room.coordinator.async_config_entry_first_refresh()
 
     if not hass.data.get(_PICPAK_VIEW_KEY):

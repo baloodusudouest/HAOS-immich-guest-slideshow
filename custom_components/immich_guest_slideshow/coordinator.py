@@ -61,6 +61,8 @@ class RoomCoordinator(DataUpdateCoordinator[RoomData]):
         # 2.3.1 : sélection incomplète (Immich injoignable) → nouvel essai
         # après ce délai, sans attendre le rebuild périodique.
         self._retry_delay = timedelta(minutes=RETRY_MINUTES)
+        # 2.5.3 : invités de la dernière sélection (un changement la refait).
+        self._guests: list[str] | None = None
         super().__init__(
             hass,
             _LOGGER,
@@ -69,14 +71,24 @@ class RoomCoordinator(DataUpdateCoordinator[RoomData]):
         )
 
     async def _async_update_data(self) -> RoomData:
+        # 2.5.3 : le séjour d'abord ; s'il a changé d'invités (fin d'un séjour,
+        # prochain séjour annoncé), nouvelle sélection tout de suite.
+        await self.stay.async_status()
         elapsed = dt_util.utcnow() - self._last_rebuild
+        guests_changed = self.engine.get_guests() != self._guests
         if (
-            self._rebuild_interval is not None and elapsed >= self._rebuild_interval
-        ) or (self.engine.incomplete and elapsed >= self._retry_delay):
-            _LOGGER.debug("[%s] Rebuild périodique", self.engine.room_id)
-            await self.engine.async_rebuild()
-            self._last_rebuild = dt_util.utcnow()
+            guests_changed
+            or (self._rebuild_interval is not None and elapsed >= self._rebuild_interval)
+            or (self.engine.incomplete and elapsed >= self._retry_delay)
+        ):
+            _LOGGER.debug("[%s] Rebuild (invités changés : %s)", self.engine.room_id, guests_changed)
+            await self._async_rebuild()
         return await self._async_data(self.engine.next_photo())
+
+    async def _async_rebuild(self) -> None:
+        self._guests = self.engine.get_guests()
+        await self.engine.async_rebuild()
+        self._last_rebuild = dt_util.utcnow()
 
     async def _async_data(self, photo) -> RoomData:
         stay = await self.stay.async_status()
@@ -100,6 +112,6 @@ class RoomCoordinator(DataUpdateCoordinator[RoomData]):
     async def async_rebuild_and_refresh(self) -> None:
         """Reconstruit la sélection puis affiche une nouvelle photo."""
         self.stay.invalidate()
-        await self.engine.async_rebuild()
-        self._last_rebuild = dt_util.utcnow()
+        await self.stay.async_status()
+        await self._async_rebuild()
         await self.async_request_refresh()
